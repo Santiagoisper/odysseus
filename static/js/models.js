@@ -23,6 +23,39 @@ const FAVORITES_KEY = 'odysseus-model-favorites';
 const USAGE_KEY = 'odysseus-model-usage';
 const SORT_KEY = 'odysseus-model-sort';
 
+/**
+ * Returns a cost badge descriptor for a model.
+ * cat: 'local' | 'api'
+ * epName: endpoint display name (e.g. "OpenRouter", "Groq", "Anthropic")
+ */
+function _costBadge(mid, epName, cat) {
+  if (cat === 'local') {
+    return { text: 'Local', bg: '#16a34a', fg: '#fff', title: 'Modelo local — sin costo, corre en tu máquina' };
+  }
+  const ep = (epName || '').toLowerCase();
+  const midL = (mid || '').toLowerCase();
+  // OpenRouter free-tier models have :free suffix
+  if (midL.endsWith(':free')) {
+    return { text: 'Gratis', bg: '#16a34a', fg: '#fff', title: 'OpenRouter — modelo gratuito (sin costo de tokens)' };
+  }
+  if (ep.includes('groq')) {
+    return { text: 'Gratis', bg: '#16a34a', fg: '#fff', title: 'Groq — capa gratuita (límite de velocidad)' };
+  }
+  if (ep.includes('openrouter') || ep.includes('open router') || ep.includes('open-router')) {
+    return { text: 'OpenRouter', bg: '#f97316', fg: '#fff', title: 'OpenRouter — pago por tokens (créditos de tu key)' };
+  }
+  if (ep.includes('anthropic') || ep.includes('claude')) {
+    return { text: 'API', bg: '#6366f1', fg: '#fff', title: 'Anthropic API — pago por tokens (distinto de suscripción Claude.ai)' };
+  }
+  if (ep.includes('openai') || ep.includes('gpt')) {
+    return { text: 'API', bg: '#6366f1', fg: '#fff', title: 'OpenAI API — pago por tokens (distinto de suscripción ChatGPT Plus)' };
+  }
+  if (ep.includes('perplexity')) {
+    return { text: 'API', bg: '#6366f1', fg: '#fff', title: 'Perplexity API — pago por tokens (distinto de suscripción Perplexity Pro)' };
+  }
+  return { text: 'Tokens', bg: '#f59e0b', fg: '#fff', title: 'Pago por tokens de API' };
+}
+
 export function init(apiBase) {
   API_BASE = apiBase;
 }
@@ -86,7 +119,7 @@ function _startChat(url, mid, endpointId) {
   }
 }
 
-function _buildModelRow(mid, url, displayName, endpointId, offline, modelType) {
+function _buildModelRow(mid, url, displayName, endpointId, offline, modelType, epName, cat) {
   const row = document.createElement('div');
   row.className = 'models-row' + (offline ? ' models-row-offline' : '');
   row.setAttribute('data-model-id', mid);
@@ -127,6 +160,15 @@ function _buildModelRow(mid, url, displayName, endpointId, offline, modelType) {
     badge.title = 'Image generation model';
     badge.style.cssText = 'font-size:0.65em;padding:1px 4px;border-radius:3px;background:var(--accent,#7c3aed);color:#fff;margin-left:6px;vertical-align:middle;';
     span.appendChild(badge);
+  }
+  // Cost badge
+  if (!offline) {
+    const cb = _costBadge(mid, epName, cat);
+    const costBadge = document.createElement('span');
+    costBadge.textContent = cb.text;
+    costBadge.title = cb.title;
+    costBadge.style.cssText = `font-size:0.6em;padding:1px 5px;border-radius:3px;background:${cb.bg};color:${cb.fg};margin-left:5px;vertical-align:middle;white-space:nowrap;opacity:0.85;`;
+    span.appendChild(costBadge);
   }
 
   const btn = document.createElement('button');
@@ -228,6 +270,7 @@ export async function refreshModels(force = false) {
             endpointId: item.endpoint_id || null,
             offline: isOffline,
             modelType: epModelType,
+            epName, cat,
           });
         });
         // Extra (non-curated) models from server
@@ -239,6 +282,7 @@ export async function refreshModels(force = false) {
             endpointId: item.endpoint_id || null,
             offline: isOffline,
             modelType: epModelType,
+            epName, cat,
           });
         });
       });
@@ -281,7 +325,7 @@ export async function refreshModels(force = false) {
         favToggle.textContent = favCollapsed ? '\u25B6' : '\u25BC';
         favHeader.appendChild(favToggle);
         const favLabel = document.createElement('span');
-        favLabel.textContent = 'Favorites';
+        favLabel.textContent = 'Favoritos';
         favHeader.appendChild(favLabel);
         const favCount = document.createElement('span');
         favCount.className = 'folder-count';
@@ -299,8 +343,8 @@ export async function refreshModels(force = false) {
           const favContainer = document.createElement('div');
           favContainer.className = 'models-group-content';
           favContainer.id = 'models-group-' + (groupIdx++);
-          favModels.forEach(({ mid, url, displayName, endpointId, offline, modelType }) => {
-            favContainer.appendChild(_buildModelRow(mid, url, displayName, endpointId, offline, modelType));
+          favModels.forEach(({ mid, url, displayName, endpointId, offline, modelType, epName, cat }) => {
+            favContainer.appendChild(_buildModelRow(mid, url, displayName, endpointId, offline, modelType, epName, cat));
           });
           box.appendChild(favContainer);
         }
@@ -434,20 +478,20 @@ export async function refreshModels(force = false) {
         const overflow = epModels.slice(MAX_VISIBLE);
         const allHidden = [...overflow, ...epExtra];
 
-        visible.forEach(({ mid, url, displayName, endpointId, offline, modelType }) => {
-          target.appendChild(_buildModelRow(mid, url, displayName, endpointId, offline, modelType));
+        visible.forEach(({ mid, url, displayName, endpointId, offline, modelType, epName, cat }) => {
+          target.appendChild(_buildModelRow(mid, url, displayName, endpointId, offline, modelType, epName, cat));
         });
 
         if (allHidden.length > 0) {
           const showMoreBtn = document.createElement('div');
           showMoreBtn.className = 'models-show-all-btn';
           showMoreBtn.style.cssText = 'text-align:center;padding:6px;opacity:0.5;cursor:pointer;font-size:0.82em;';
-          showMoreBtn.textContent = `Show ${allHidden.length} more model${allHidden.length === 1 ? '' : 's'}`;
+          showMoreBtn.textContent = `Mostrar ${allHidden.length} modelo${allHidden.length === 1 ? '' : 's'} más`;
           showMoreBtn._target = target;
           showMoreBtn.addEventListener('click', () => {
             showMoreBtn.remove();
-            allHidden.forEach(({ mid, url, displayName, endpointId, offline, modelType }) => {
-              target.appendChild(_buildModelRow(mid, url, displayName, endpointId, offline, modelType));
+            allHidden.forEach(({ mid, url, displayName, endpointId, offline, modelType, epName, cat }) => {
+              target.appendChild(_buildModelRow(mid, url, displayName, endpointId, offline, modelType, epName, cat));
             });
           });
           target.appendChild(showMoreBtn);
@@ -505,7 +549,7 @@ export async function refreshModels(force = false) {
     if (totalModelCount >= 10) {
       const searchBox = document.createElement('input');
       searchBox.type = 'text';
-      searchBox.placeholder = 'Search models...';
+      searchBox.placeholder = 'Buscar modelos...';
       searchBox.className = 'model-search-input';
       searchBox.addEventListener('click', (e) => e.stopPropagation());
       searchBox.addEventListener('touchstart', (e) => e.stopPropagation());
@@ -541,7 +585,7 @@ export async function refreshModels(force = false) {
             const display = allDisplay[i] || mid;
             if (!mid.toLowerCase().includes(q) && !display.toLowerCase().includes(q)) return;
             searchResults.appendChild(
-              _buildModelRow(mid, item.url, display, item.endpoint_id || null, false, item.model_type || 'llm')
+              _buildModelRow(mid, item.url, display, item.endpoint_id || null, false, item.model_type || 'llm', item.endpoint_name || 'Unknown', item.category === 'local' ? 'local' : 'api')
             );
           });
         });
@@ -563,34 +607,34 @@ export async function refreshModels(force = false) {
           + '<a href="#" onclick="document.getElementById(\'user-bar-admin\')?.click();return false;" class="accent-link">Open Admin to add endpoints</a>'
           + '<br><span class="muted-sm">Type /setup for Local models or API setup.</span>';
       } else {
-        noModels.innerHTML = '<span class="muted">No models available</span><br>'
-          + '<span class="muted-sm">Ask an admin to configure model endpoints</span>';
+        noModels.innerHTML = '<span class="muted">Sin modelos disponibles</span><br>'
+          + '<span class="muted-sm">Pide a un administrador que configure los endpoints de modelos</span>';
       }
       box.appendChild(noModels);
       // No endpoints yet: keep the welcome screen focused on first setup.
       const welcomeSub = document.getElementById('welcome-sub');
-      if (welcomeSub) welcomeSub.innerHTML = 'Type <span class="setup-trigger-link" style="color:var(--accent,var(--red));font-weight:600;cursor:pointer;text-decoration:underline;" title="Click to launch setup">/setup</span> to get started.';
+      if (welcomeSub) welcomeSub.innerHTML = 'Escribe <span class="setup-trigger-link" style="color:var(--accent,var(--red));font-weight:600;cursor:pointer;text-decoration:underline;" title="Clic para iniciar configuración">/setup</span> para comenzar.';
       const welcomeTip = document.getElementById('welcome-tip');
-      if (welcomeTip) welcomeTip.textContent = 'Type /setup, then choose Local models or API.';
+      if (welcomeTip) welcomeTip.textContent = 'Escribe /setup y elige modelos locales o API.';
     } else {
       // Configured installs should feel ready, not stuck in onboarding.
       const welcomeSub = document.getElementById('welcome-sub');
-      if (welcomeSub) welcomeSub.textContent = 'Yours for the voyage.';
+      if (welcomeSub) welcomeSub.textContent = 'By Santiago Isbert Perlender';
       const welcomeTip = document.getElementById('welcome-tip');
       if (welcomeTip) {
         const tips = window.innerWidth <= 768
           ? [
-              'Tip: Long-press a session for rename, delete, and memory options.',
-              'Tip: Tap the eye icon for Nobody mode - no history saved.',
-              'Tip: Switch to Agent mode when you want tools.',
-              'Tip: Attach images or files using the + button next to the input.',
+              'Tip: Mantén pulsada una sesión para renombrar, eliminar y más opciones.',
+              'Tip: Toca el ojo para el modo Nadie — sin historial guardado.',
+              'Tip: Cambia al modo Agente cuando quieras usar herramientas.',
+              'Tip: Adjunta imágenes o archivos con el botón + junto al campo de texto.',
             ]
           : [
-              'Tip: Press Ctrl+K to search across all your conversations.',
-              'Tip: Press Ctrl+B to quickly toggle the sidebar.',
-              'Tip: Shift-click the sidebar toggle to swap it to the other side.',
-              'Tip: Drag and drop files onto the chat to attach them.',
-              'Tip: Right-click a session for rename, delete, and memory options.',
+              'Tip: Presiona Ctrl+K para buscar entre todas tus conversaciones.',
+              'Tip: Presiona Ctrl+B para mostrar u ocultar la barra lateral.',
+              'Tip: Shift+clic en el botón lateral para cambiarlo de lado.',
+              'Tip: Arrastra archivos al chat para adjuntarlos.',
+              'Tip: Clic derecho en una sesión para renombrar, eliminar y más opciones.',
             ];
         welcomeTip.textContent = tips[Math.floor(Math.random() * tips.length)];
       }

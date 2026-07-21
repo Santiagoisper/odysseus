@@ -77,6 +77,40 @@ function _handlePickerKeydown(e, listEl, itemSelector, closeFn) {
 // Dependencies injected via initModelPicker()
 let _deps = null;
 let _autoSelectingDefault = false;
+let _serverDefault = null; // { modelId, endpointId, url }
+
+async function _loadServerDefault() {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/settings`, { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const s = await res.json();
+    if (!s.default_model || !s.default_endpoint_id) return;
+    _serverDefault = { modelId: s.default_model, endpointId: s.default_endpoint_id, url: null };
+    _applyServerDefault();
+  } catch (_) { /* non-fatal */ }
+}
+
+function _applyServerDefault(retries) {
+  if (!_serverDefault || !_deps) return;
+  const items = window.modelsModule ? (window.modelsModule.getCachedItems() || []) : [];
+  const ep = items.find(i => i.endpoint_id === _serverDefault.endpointId);
+  if (!ep || !ep.url) {
+    if ((retries || 0) < 10) {
+      setTimeout(() => _applyServerDefault((retries || 0) + 1), 400);
+    }
+    return;
+  }
+  _serverDefault.url = ep.url;
+  // Always set _pendingChat to server default so new chats use it.
+  // We don't override if there's an active session with messages —
+  // but we DO override _pendingChat so the NEXT new chat starts correctly.
+  const pending = _deps.getPendingChat ? _deps.getPendingChat() : null;
+  if (!pending || pending.modelId !== _serverDefault.modelId) {
+    _deps.setPendingChat({ url: ep.url, modelId: _serverDefault.modelId, endpointId: _serverDefault.endpointId });
+    const currentId = _deps.getCurrentSessionId ? _deps.getCurrentSessionId() : null;
+    if (!currentId) updateModelPicker();
+  }
+}
 
 function _modelExists(modelId, url) {
   if (!modelId || !window.modelsModule || !window.modelsModule.getCachedItems) return false;
@@ -103,6 +137,7 @@ function _modelExists(modelId, url) {
 export function initModelPicker(deps) {
   _deps = deps;
   _initModelPickerDropdown();
+  _loadServerDefault();
 }
 
 function _initModelPickerDropdown() {
@@ -690,19 +725,33 @@ export function updateModelPicker() {
   }
   if (!modelId && !_autoSelectingDefault && window.modelsModule && window.modelsModule.getCachedItems) {
     const items = window.modelsModule.getCachedItems();
-    const first = items.find(item => !item.offline && ((item.models || []).length || (item.models_extra || []).length));
-    if (first) {
-      const models = (first.models || []).concat(first.models_extra || []);
-      modelId = models[0];
+    // Prefer the server-configured default model over the first available
+    let picked = null;
+    if (_serverDefault && _serverDefault.modelId) {
+      picked = items.find(item => !item.offline &&
+        item.endpoint_id === _serverDefault.endpointId &&
+        ((item.models || []).includes(_serverDefault.modelId) || (item.models_extra || []).includes(_serverDefault.modelId)));
+      if (picked) {
+        modelId = _serverDefault.modelId;
+      }
+    }
+    if (!picked) {
+      picked = items.find(item => !item.offline && ((item.models || []).length || (item.models_extra || []).length));
+      if (picked) {
+        const models = (picked.models || []).concat(picked.models_extra || []);
+        modelId = models[0];
+      }
+    }
+    if (picked && modelId) {
       if (!currentSessionId) {
-        _deps.setPendingChat({ url: first.url, modelId, endpointId: first.endpoint_id });
+        _deps.setPendingChat({ url: picked.url, modelId, endpointId: picked.endpoint_id });
       } else {
-        if (s) { s.model = modelId; s.endpoint_url = first.url; }
+        if (s) { s.model = modelId; s.endpoint_url = picked.url; }
         _autoSelectingDefault = true;
         const fd = new FormData();
         fd.append('model', modelId);
-        fd.append('endpoint_url', first.url || '');
-        if (first.endpoint_id) fd.append('endpoint_id', first.endpoint_id);
+        fd.append('endpoint_url', picked.url || '');
+        if (picked.endpoint_id) fd.append('endpoint_id', picked.endpoint_id);
         fetch(`${API_BASE}/api/session/${currentSessionId}`, { method: 'PATCH', body: fd })
           .catch(() => {})
           .finally(() => { _autoSelectingDefault = false; });
